@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
 
@@ -16,11 +17,22 @@ public class GameState : MonoBehaviour
     public float levelTime;
     public float timeLimit = 12f;
 
+    [Header("Win Condition")]
+    public int targetCoins = 5;
+
+    [Header("Player")]
+    public string playerLogin = "Player";
+
     [Header("Record")]
     public int bestCoins;
     public float bestTime;
+    public int maxRecords = 10;
 
     public event Action OnLose;
+    public event Action<string> OnLoseWithReason;
+    public event Action<string> OnWin;
+
+    private readonly List<RecordEntry> _records = new List<RecordEntry>();
 
     private string SavePath => Path.Combine(Application.persistentDataPath, "save.json");
 
@@ -57,9 +69,22 @@ public class GameState : MonoBehaviour
         levelTime = 0f;
     }
 
+    public void SetPlayerLogin(string login)
+    {
+        if (!string.IsNullOrWhiteSpace(login))
+        {
+            playerLogin = login.Trim();
+        }
+    }
+
     public void AddCoin()
     {
         coinsCollected++;
+
+        if (targetCoins > 0 && coinsCollected >= targetCoins)
+        {
+            Win("Рівень завершено");
+        }
     }
 
     public void HitTrap()
@@ -73,21 +98,72 @@ public class GameState : MonoBehaviour
         }
     }
 
+    public void CompleteLevel(string reason)
+    {
+        Win(string.IsNullOrWhiteSpace(reason) ? "Рівень завершено" : reason);
+    }
+
     private void Lose(string reason)
     {
         Debug.Log($"Програш: {reason}");
         OnLose?.Invoke();
-        UpdateRecord();
+        OnLoseWithReason?.Invoke(reason);
+        RegisterRecord(false);
     }
 
-    private void UpdateRecord()
+    private void Win(string reason)
     {
-        if (coinsCollected > bestCoins ||
-            (coinsCollected == bestCoins && levelTime < bestTime))
+        Debug.Log($"Перемога: {reason}");
+        OnWin?.Invoke(reason);
+        RegisterRecord(true);
+    }
+
+    private void RegisterRecord(bool won)
+    {
+        var record = new RecordEntry
         {
-            bestCoins = coinsCollected;
-            bestTime = levelTime;
+            login = string.IsNullOrWhiteSpace(playerLogin) ? "Player" : playerLogin,
+            coins = coinsCollected,
+            time = levelTime,
+            won = won,
+            date = DateTime.Now.ToString("yyyy-MM-dd HH:mm")
+        };
+
+        _records.Add(record);
+        _records.Sort(CompareRecords);
+
+        if (_records.Count > maxRecords)
+        {
+            _records.RemoveRange(maxRecords, _records.Count - maxRecords);
         }
+
+        UpdateBestFromRecords();
+        Save();
+    }
+
+    private static int CompareRecords(RecordEntry a, RecordEntry b)
+    {
+        int coinsCompare = b.coins.CompareTo(a.coins);
+        if (coinsCompare != 0) return coinsCompare;
+        return a.time.CompareTo(b.time);
+    }
+
+    private void UpdateBestFromRecords()
+    {
+        if (_records.Count == 0)
+        {
+            bestCoins = 0;
+            bestTime = 0f;
+            return;
+        }
+
+        bestCoins = _records[0].coins;
+        bestTime = _records[0].time;
+    }
+
+    public IReadOnlyList<RecordEntry> GetRecords()
+    {
+        return _records;
     }
 
     void OnApplicationQuit()
@@ -100,7 +176,8 @@ public class GameState : MonoBehaviour
         var data = new SaveData
         {
             bestCoins = bestCoins,
-            bestTime = bestTime
+            bestTime = bestTime,
+            records = _records
         };
 
         string json = JsonUtility.ToJson(data, true);
@@ -114,8 +191,19 @@ public class GameState : MonoBehaviour
         string json = File.ReadAllText(SavePath);
         var data = JsonUtility.FromJson<SaveData>(json);
 
-        bestCoins = data.bestCoins;
-        bestTime = data.bestTime;
+        if (data != null)
+        {
+            bestCoins = data.bestCoins;
+            bestTime = data.bestTime;
+
+            _records.Clear();
+            if (data.records != null && data.records.Count > 0)
+            {
+                _records.AddRange(data.records);
+                _records.Sort(CompareRecords);
+                UpdateBestFromRecords();
+            }
+        }
     }
 
     [Serializable]
@@ -123,5 +211,16 @@ public class GameState : MonoBehaviour
     {
         public int bestCoins;
         public float bestTime;
+        public List<RecordEntry> records;
+    }
+
+    [Serializable]
+    public class RecordEntry
+    {
+        public string login;
+        public int coins;
+        public float time;
+        public bool won;
+        public string date;
     }
 }
